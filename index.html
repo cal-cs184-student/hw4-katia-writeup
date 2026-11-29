@@ -54,11 +54,11 @@
 
 		<br>
 
-		Link to webpage: (TODO) <a href="https://cs184.eecs.berkeley.edu/fa26">cs184.eecs.berkeley.edu/fa26</a>
+		Link to webpage: (TODO) <a href="https://cal-cs184-student.github.io/hw4-katia-writeup/">cs184.eecs.berkeley.edu/fa26</a>
 
 		<br>
 
-		Link to GitHub repository: (TODO) <a href="https://cs184.eecs.berkeley.edu/fa26">cs184.eecs.berkeley.edu/fa26</a>
+		Link to GitHub repository: (TODO) <a href="https://github.com/cal-cs184-student/hw4-katia-writeup">cs184.eecs.berkeley.edu/fa26</a>
 
 		<figure>
 			<img src="assets/p3_sphere_ks_5000.png" alt="Cloth draped over sphere" style="width:60%"/>
@@ -405,7 +405,7 @@
 		<b>Bump mapping</b> (fragment shader only) fakes the surface detail by changing the normal used for lighting. I build the
 		tangent-space frame \(TBN = [t\ b\ n]\), first Gram-Schmidt-orthogonalizing the tangent against the interpolated normal,
 		and take \(b = n \times t\). Then I estimate the height map's slope with finite differences one texel apart,
-		\[ dU = \big(h(u + \tfrac{1}{w}, v) - h(u,v)\big)\,k_h k_n, \qquad dV = \big(h(u, v + \tfrac{1}{h}) - h(u,v)\big)\,k_h k_n, \]
+		\[ dU = \big(h(u + \frac{1}{w}, v) - h(u,v)\big)\,k_h k_n, \qquad dV = \big(h(u, v + \frac{1}{h}) - h(u,v)\big)\,k_h k_n, \]
 		form the local normal \(n_o = (-dU, -dV, 1)\), and transform it to world space as \(n_d = TBN\, n_o\). The rest is
 		the Blinn-Phong code above, using \(n_d\) instead of \(n\).
 		</p>
@@ -461,11 +461,180 @@
 			</tr>
 		</table>
 
-		<h3>Custom shader</h3>
-		<p>Not attempted.</p>
+		<h3>Custom shader (extra credit): toon + hatching</h3>
+		<p>
+		<code>Custom.frag</code> gives the cloth a hand-drawn comic look. It combines five effects:
+		</p>
+		<ol>
+			<li><b>Cel shading</b>: the Lambertian term \(n\cdot l\) is quantized into 4 flat bands
+				(<code>floor(ndl * 4) / 3</code>), so the shading jumps in steps instead of varying smoothly.</li>
+			<li><b>Hard specular</b>: the Blinn-Phong highlight is thresholded, so it becomes a crisp white spot.</li>
+			<li><b>Rim light</b>: surfaces seen nearly edge-on, where \((1 - n\cdot v)^3\) is large, get a pale highlight.</li>
+			<li><b>Ink hatching</b>: in darker regions, diagonal screen-space lines (from <code>gl_FragCoord</code>) are mixed in,
+				and the darkest band gets a second, crossed set of lines.</li>
+			<li><b>Outlines</b>: where the normal is nearly perpendicular to the view direction, the color fades to dark ink,
+				which outlines the silhouette and folds.</li>
+		</ol>
+		<p>
+		I also added a <code>u_time</code> uniform, which the simulator sets to the current simulation time. The shader uses it
+		to jitter the hatching pattern by a few pixels 8 times per second, like the "line boil" in hand-drawn animation. The
+		cloth is lit on both sides (the normal is flipped toward the viewer), so the back of the cloth is shaded too.
+		</p>
+		<table class="grid">
+			<tr>
+				<td><img src="assets/ec_custom_sphere.png"/><figcaption>Toon shader on the cloth draped over the sphere.</figcaption></td>
+				<td><img src="assets/ec_custom_pinned4.png"/><figcaption>pinned4.json at rest.</figcaption></td>
+				<td><img src="assets/ec_custom_self.png"/><figcaption>selfCollision.json mid-fold (the floor uses the shader too).</figcaption></td>
+			</tr>
+		</table>
 
 		<h2>(Optional) Part 6: Extra Credit - Additional cloth simulation features!</h2>
-		<p>Not attempted.</p>
+		<p>
+		I implemented all four suggested features. Each can be controlled from a new <b>"Extra credit"</b> window in the GUI or
+		from the scene's JSON file. I added three new scene files: <code>scene/wind.json</code>, <code>scene/box.json</code>
+		and <code>scene/selfCollisionBVH.json</code>.
+		</p>
+
+		<h3>1. Wind (a spatially varying force)</h3>
+		<p>
+		Wind is modeled as an air velocity field \(\mathbf{w}(\mathbf{x}, t)\) that changes over both space and time. It has
+		a mean flow of speed \(S\) along a direction \(\mathbf{d}\), modulated by travelling sine "gusts", plus a smaller
+		swirling component, so different parts of the cloth feel different wind at any moment:
+		\[ \mathbf{w}(\mathbf{x},t) = S\,g(\mathbf{x},t)\,\mathbf{d} + \frac{1}{2} T S\,\mathbf{s}(\mathbf{x},t), \quad
+		   g = 1 + \frac{T}{2}\big(\sin(2t + 3x - 1.5z) + \sin(1.3t + 4y + 2z)\big) \]
+		where \(T\) is the turbulence amount and \(\mathbf{s}\) is a vector of sines and cosines of position and time. Each
+		point mass represents a small patch of cloth with area \(A = \frac{\text{width}\cdot\text{height}}{n_w n_h}\). I apply
+		quadratic aerodynamic drag using the wind velocity <i>relative</i> to the cloth, \(\mathbf{u} = \mathbf{w} - \mathbf{v}\)
+		(with \(\mathbf{v}\) from the Verlet positions), projected onto the vertex normal:
+		\[ \mathbf{F}_{\text{wind}} = C\,A\,(\mathbf{u}\cdot\mathbf{n})\,|\mathbf{u}\cdot\mathbf{n}|\,\mathbf{n} \]
+		Only the normal component pushes the cloth: air flowing parallel to the surface does nothing, and a surface that is
+		already moving with the wind feels less force, which naturally damps the motion. \(C\) is tuned so that a 6 m/s wind
+		is roughly as strong as gravity at the default density. The GUI exposes wind on/off, speed, gust strength and the
+		x/z direction. In a scene file it's <code>"wind": {"strength": 6, "direction": [1, 0, 0.35], "turbulence": 0.6}</code>
+		inside <code>"cloth"</code>.
+		</p>
+		<p>
+		<code>scene/wind.json</code> is a "flag": a vertical cloth pinned along its entire left edge. Without wind it just
+		collapses and hangs from the pole. With wind it is pushed out sideways and keeps rippling, because the gusts keep changing
+		the force along the cloth. Doubling the wind speed blows it out much further.
+		</p>
+		<table class="grid">
+			<tr>
+				<td><img src="assets/ec_wind_off.png"/><figcaption>Flag, wind off (frame 300): hangs limply from the pole.</figcaption></td>
+				<td><img src="assets/ec_wind_f300.png"/><figcaption>Flag, 6 m/s wind (frame 300).</figcaption></td>
+				<td><img src="assets/ec_wind_strong.png"/><figcaption>Flag, 12 m/s wind (frame 300): blown much further out.</figcaption></td>
+			</tr>
+			<tr>
+				<td><img src="assets/ec_wind_f150.png"/><figcaption>6 m/s, frame 150</figcaption></td>
+				<td><img src="assets/ec_wind_f200.png"/><figcaption>6 m/s, frame 200</figcaption></td>
+				<td><img src="assets/ec_wind_f250.png"/><figcaption>6 m/s, frame 250: the shape keeps changing as gusts pass.</figcaption></td>
+			</tr>
+		</table>
+		<figure>
+			<img src="assets/ec_wind_pinned2.png" style="width:45%"/>
+			<figcaption>pinned2.json with wind enabled: instead of hanging straight down, the cloth billows out like a sail.</figcaption>
+		</figure>
+
+		<h3>2. More robust self-collision with a bounding volume hierarchy</h3>
+		<p>
+		The spatial hash from Part 4 only compares a point mass against the other masses in <i>the same</i> box. If two masses
+		are closer than \(2\cdot\text{thickness}\) but happen to sit on opposite sides of a box boundary, the collision is
+		silently missed. As an alternative I built an <b>axis-aligned bounding box hierarchy</b> over the point masses
+		(<code>Cloth::build_bvh</code> and <code>Cloth::self_collide_bvh</code>):
+		</p>
+		<ul>
+			<li>Every timestep the tree is rebuilt top-down. Each node stores the AABB of its masses. A node with more than 8 masses is
+				split at the median along the longest axis of its box (using <code>std::nth_element</code>), so the tree is
+				balanced with depth \(O(\log n)\).</li>
+			<li>To collide a mass at \(p\), I traverse the tree with a stack and skip any node whose box is farther than
+				\(2\cdot\text{thickness}\) from \(p\) (squared point-to-AABB distance). In the leaves I apply the same pairwise
+				correction as Part 4 (averaged and divided by <code>simulation_steps</code>).</li>
+		</ul>
+		<p>
+		This is an <i>exact</i> range query: every pair within \(2\cdot\text{thickness}\) is found, no matter where the
+		hash boxes fall. The method is selected from the "Self-collision" drop-down, or with
+		<code>"self_collision": "bvh"</code> in a scene (<code>scene/selfCollisionBVH.json</code>).
+		</p>
+		<p>
+		<b>Comparison.</b> I ran <code>selfCollision.json</code> headlessly with each method and counted pairs by brute force:
+		</p>
+		<table class="grid" style="width:auto; margin: 0 auto; border: 1px solid #ccc;">
+			<tr style="font-weight:600"><td>frame</td><td>method</td><td>pairs closer than 2&middot;thickness</td><td>&hellip; in different hash boxes</td><td>interpenetrating pairs (&lt; thickness)</td></tr>
+			<tr><td>60</td><td>spatial hash</td><td>1161</td><td>497 (43%)</td><td>24</td></tr>
+			<tr><td>60</td><td>BVH</td><td>827</td><td>332 (40%)</td><td>0</td></tr>
+			<tr><td>100</td><td>spatial hash</td><td>711</td><td>291 (41%)</td><td>4</td></tr>
+			<tr><td>100</td><td>BVH</td><td>690</td><td>228 (33%)</td><td>0</td></tr>
+			<tr><td>300</td><td>spatial hash</td><td>930</td><td>390 (42%)</td><td>3</td></tr>
+			<tr><td>300</td><td>BVH</td><td>519</td><td>157 (30%)</td><td>0</td></tr>
+		</table>
+		<p>
+		About 40% of the close pairs straddle a hash-box boundary, so the spatial hash never even tests them. As a result the
+		hash version leaves more pairs too close together, and some genuinely interpenetrating (closer than one thickness). The
+		BVH version has <b>zero</b> interpenetrating pairs at every checkpoint and keeps fewer pairs in contact, because the
+		layers are properly held apart. The trade-off is speed: one <code>simulate()</code> step took 0.33 ms on average with
+		the hash and 0.95 ms with the BVH (about 3&times; slower). Rebuilding the tree costs \(O(n\log n)\), versus
+		\(O(n)\) to rebuild the hash table, and each query visits several nodes instead of a single bucket. Visually the
+		difference is subtle at this resolution: the BVH folds look slightly puffier and more layered, while the hash version
+		folds a little flatter because some layers sink into each other.
+		</p>
+		<table class="grid">
+			<tr>
+				<td><img src="assets/ec_self_bvh0_f60.png"/><figcaption>Spatial hash, frame 60</figcaption></td>
+				<td><img src="assets/ec_self_bvh1_f60.png"/><figcaption>BVH, frame 60</figcaption></td>
+			</tr>
+			<tr>
+				<td><img src="assets/ec_self_bvh0_f200.png"/><figcaption>Spatial hash, frame 200</figcaption></td>
+				<td><img src="assets/ec_self_bvh1_f200.png"/><figcaption>BVH, frame 200</figcaption></td>
+			</tr>
+		</table>
+
+		<h3>3. Moving objects from the GUI</h3>
+		<p>
+		Collision objects now have a virtual <code>translate()</code> method, and spheres and boxes report themselves as movable.
+		In the simulator, <b>Tab</b> cycles through the movable objects (the selected one is shown in the "Extra credit"
+		window). While <b>J/L</b>, <b>I/K</b> or <b>U/O</b> are held, the selected object moves along &minus;x/+x, &minus;z/+z or
+		+y/&minus;y at 0.4 m/s. To keep the collisions stable, the object isn't teleported once per frame. Instead it moves a
+		little before <i>every</i> simulation substep (velocity &times; \(\Delta t\)), so the cloth only ever sees tiny
+		movements it can resolve. Because the sphere and box collisions use the "inside the object" test and correct from the
+		mass's last position with friction, the cloth gets pushed and dragged along with the moving object.
+		</p>
+		<table class="grid">
+			<tr>
+				<td><img src="assets/ec_move_sphere_f345.png"/><figcaption>sphere.json: the sphere starts moving in +x under the draped cloth.</figcaption></td>
+				<td><img src="assets/ec_move_sphere_f390.png"/><figcaption>Friction drags the cloth along; the trailing side swings behind.</figcaption></td>
+				<td><img src="assets/ec_move_sphere_f450.png"/><figcaption>After the sphere stops, the cloth settles in the new position.</figcaption></td>
+			</tr>
+			<tr>
+				<td><img src="assets/ec_move_box_f300.png"/><figcaption>box.json at rest.</figcaption></td>
+				<td><img src="assets/ec_move_box_f360.png"/><figcaption>Lifting the box (+y): the cloth is carried up and its skirt lifts off the floor.</figcaption></td>
+				<td></td>
+			</tr>
+		</table>
+
+		<h3>4. A new primitive: axis-aligned boxes</h3>
+		<p>
+		I added a <code>Box</code> collision object (<code>collision/box.h</code> and <code>box.cpp</code>), specified in a scene
+		as <code>"box": {"min": [...], "max": [...], "friction": f}</code>. A point mass collides if it is strictly inside
+		the box. It is then pushed out through a face: preferably the face it entered through (one it was outside of at the
+		previous timestep), otherwise the nearest face. As with the plane, the target is a tangent point on that face plus a tiny
+		<code>SURFACE_OFFSET</code> outward, and the new position is \(p_{\text{last}} + (1-f)(t - p_{\text{last}})\),
+		clamped so friction can't leave the point inside. For rendering, the box uploads 12 triangles with normals, uvs and
+		tangents, so it works with every shader. It is drawn very slightly inset so cloth lying on it doesn't z-fight.
+		</p>
+		<p>
+		In <code>scene/box.json</code> the cloth falls onto a box standing on the floor plane. It lies flat on the top face, folds
+		cleanly over the sharp edges and corners, and the four sides hang down until they rest on the floor. This shows the cloth
+		colliding with both the box and the plane at the same time. In a headless test the cloth over the center of the box rested
+		at y = 0.352 (box top at 0.35). A handful of points at the box's sharp edges end up at most 0.00016 inside it: the
+		Provot spring correction, which runs after collisions, can nudge corner points slightly.
+		</p>
+		<table class="grid">
+			<tr>
+				<td><img src="assets/ec_box_f40.png"/><figcaption>Falling toward the box (frame 40).</figcaption></td>
+				<td><img src="assets/ec_box_rest.png"/><figcaption>At rest, draped over the box and onto the floor.</figcaption></td>
+				<td><img src="assets/ec_box_rest_wire.png"/><figcaption>Wireframe view of the same state.</figcaption></td>
+			</tr>
+		</table>
 
 		
 		</div>
